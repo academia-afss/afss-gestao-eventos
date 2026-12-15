@@ -33,6 +33,12 @@
   .hint{font-size:12.5px;color:var(--soft);margin:8px 0 0;}
   .team{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
   @media (max-width:560px){.team{grid-template-columns:repeat(2,1fr);}}
+  .utente{border:1px dashed var(--line);padding:12px 12px 14px;margin:0 0 12px;}
+  .utente-head{display:flex;justify-content:space-between;align-items:center;margin:0 0 10px;font-weight:600;font-size:14px;color:#fff;}
+  .btn-sec{font-family:'Barlow Semi Condensed',sans-serif;font-weight:600;font-size:15px;background:transparent;color:var(--lime);border:1px solid var(--lime);padding:9px 14px;width:auto;cursor:pointer;}
+  .btn-sec:hover{background:rgba(200,242,109,.12);}
+  .btn-link{background:none;border:none;color:var(--soft);font-size:13px;padding:0;width:auto;cursor:pointer;text-decoration:underline;font-family:'Inter',sans-serif;font-weight:400;}
+  .btn-link:hover{background:none;color:var(--danger);}
   .consent{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;color:var(--ink);margin:4px 0 18px;}
   .consent input{width:auto;margin-top:3px;}
   .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;}
@@ -92,6 +98,13 @@
           <div class="full"><label for="morada">Morada completa do local <span class="req">*</span></label><input id="morada" required maxlength="300" placeholder="Rua, n.º, código postal"></div>
         </div>
       </fieldset>
+      <fieldset id="utentesBox" style="display:none;">
+        <legend>Dados do utente <span style="color:var(--lime)">*</span></legend>
+        <p class="hint" style="margin:0 0 12px;">Indique a pessoa a quem vai ser feita a colheita. Se forem várias, use "Adicionar outro utente".</p>
+        <div id="utentesList"></div>
+        <button type="button" class="btn-sec" id="addUtente">+ Adicionar outro utente</button>
+        <label class="consent" style="margin:16px 0 0;"><input type="checkbox" id="consentUtente"> <span>Declaro que tenho autorização do(s) utente(s) para partilhar estes dados com a AFSS, para a realização da colheita. <span class="req" style="color:var(--lime)">*</span></span></label>
+      </fieldset>
       <fieldset>
         <legend>Equipa pretendida <span style="color:var(--lime)">*</span></legend>
         <div class="team">
@@ -131,6 +144,54 @@
   if(tipo && [...$('service_type').options].some(o=>o.value===tipo)) $('service_type').value = tipo;
   if(params.get('entidade')) $('entity').value = params.get('entidade').slice(0,200);
 
+  // ---------- Dados do utente (só para colheitas) ----------
+  const MAX_UTENTES = 20;
+  let utenteSeq = 0;
+  function addUtente(){
+    const n = $('utentesList').children.length;
+    if(n >= MAX_UTENTES) return;
+    const id = ++utenteSeq;
+    const div = document.createElement('div');
+    div.className = 'utente';
+    div.dataset.u = id;
+    div.innerHTML = `<div class="utente-head"><span class="u-title"></span><button type="button" class="btn-link u-rem">Remover</button></div>
+      <div class="grid">
+        <div class="full"><label for="uNome${id}">Nome completo <span class="req">*</span></label><input id="uNome${id}" class="u-nome" maxlength="200" autocomplete="off"></div>
+        <div><label for="uNasc${id}">Data de nascimento <span class="req">*</span></label><input id="uNasc${id}" class="u-nasc" type="date" max="${$('date').min}"></div>
+        <div><label for="uTel${id}">Contacto telefónico <span class="req">*</span></label><input id="uTel${id}" class="u-tel" type="tel" maxlength="30" autocomplete="off"></div>
+        <div class="full"><label for="uNum${id}">N.º de beneficiário / apólice / utente <span style="color:var(--soft);font-weight:400;">(se aplicável)</span></label><input id="uNum${id}" class="u-num" maxlength="60" autocomplete="off"></div>
+      </div>`;
+    div.querySelector('.u-rem').addEventListener('click', ()=>{ div.remove(); renumerarUtentes(); });
+    $('utentesList').appendChild(div);
+    renumerarUtentes();
+  }
+  function renumerarUtentes(){
+    const items = [...$('utentesList').children];
+    items.forEach((d, i)=>{
+      d.querySelector('.u-title').textContent = items.length > 1 ? `Utente ${i + 1}` : 'Utente';
+      d.querySelector('.u-rem').style.display = items.length > 1 ? '' : 'none';
+    });
+    $('addUtente').style.display = items.length >= MAX_UTENTES ? 'none' : '';
+  }
+  function isColheita(){ return $('service_type').value === 'Colheita'; }
+  function atualizarUtentes(){
+    const mostrar = isColheita();
+    $('utentesBox').style.display = mostrar ? '' : 'none';
+    if(mostrar && !$('utentesList').children.length) addUtente();
+  }
+  $('addUtente').addEventListener('click', addUtente);
+  $('service_type').addEventListener('change', atualizarUtentes);
+  atualizarUtentes();
+  function lerUtentes(){
+    return [...$('utentesList').children].map(d=>({
+      el: d,
+      name: d.querySelector('.u-nome').value.trim(),
+      birth_date: d.querySelector('.u-nasc').value,
+      phone: d.querySelector('.u-tel').value.trim(),
+      member_number: d.querySelector('.u-num').value.trim()
+    }));
+  }
+
   const obrig = ['entity','contact_name','nif','email','phone','service_type','event_name','date','time_start','time_end','attendance','location','morada'];
   function erro(msg){ $('erro').textContent = msg; $('erro').style.display = 'block'; $('erro').scrollIntoView({ behavior:'smooth', block:'center' }); }
 
@@ -145,10 +206,28 @@
     if(Number($('attendance').value) < 1){ $('attendance').style.borderColor = 'var(--danger)'; return erro('Indique o número estimado de participantes.'); }
     const needs = { 'Coordenador': +$('nCoordenador').value || 0, 'Médico': +$('nMedico').value || 0, 'Enfermeiro': +$('nEnfermeiro').value || 0, 'Técnico': +$('nTecnico').value || 0 };
     if(Object.values(needs).reduce((a,b)=>a+b,0) < 1) return erro('Indique quantos profissionais pretende (pelo menos um).');
+    let utentes = [];
+    if(isColheita()){
+      utentes = lerUtentes();
+      $('utentesList').querySelectorAll('input').forEach(i=> i.style.borderColor = '');
+      if(!utentes.length) return erro('Indique os dados do utente.');
+      let falta = null;
+      utentes.forEach(u=>{
+        [['.u-nome', !u.name], ['.u-nasc', !u.birth_date || u.birth_date > $('date').min], ['.u-tel', !u.phone]].forEach(([sel, mau])=>{
+          if(mau){ const inp = u.el.querySelector(sel); inp.style.borderColor = 'var(--danger)'; if(!falta) falta = inp; }
+        });
+      });
+      if(falta){ falta.focus(); return erro('Preencha o nome, a data de nascimento e o contacto de cada utente (assinalados a vermelho).'); }
+      if(!$('consentUtente').checked) return erro('Confirme que o utente autorizou a partilha dos seus dados com a AFSS.');
+    }
     if(!$('consent').checked) return erro('Para tratarmos o seu pedido precisamos da sua autorização para tratar estes dados.');
     if(!sb) return erro('Sem ligação. Verifique a internet e tente novamente.');
     const p = { needs, consent: true, website: $('website').value, notes: $('notes').value.trim(), attendance: Number($('attendance').value) };
     obrig.forEach(id=>{ if(id !== 'attendance') p[id] = $(id).value.trim(); });
+    if(isColheita()){
+      p.patients = utentes.map(({ name, birth_date, phone, member_number })=>({ name, birth_date, phone, member_number }));
+      p.consent_patient = true;
+    }
     const btn = $('submitBtn'); btn.disabled = true; btn.textContent = 'A enviar…';
     try{
       const { data, error } = await sb.rpc('submit_service_request', { p });
