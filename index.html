@@ -831,6 +831,10 @@
               <label for="assHora">Hora</label>
               <input type="time" id="assHora">
             </div>
+            <div class="field" id="assDiaWrap" style="display:none;">
+              <label for="assDia">Dia</label>
+              <select id="assDia"></select>
+            </div>
             <div class="field">
               <label for="assLocal">Local</label>
               <input type="text" id="assLocal" placeholder="Ex: Zona VIP">
@@ -893,6 +897,8 @@
         <div class="panel-body" style="padding-bottom:0;">
           <div class="toolbar">
             <input type="text" id="searchAssistencias" placeholder="Pesquisar pessoa ou local…">
+            <select id="assDiaFiltro" style="display:none;" aria-label="Dia"></select>
+            <button type="button" class="btn amber small" id="btnAssPdf">Relatório de assistências (PDF)</button>
           </div>
           <div style="overflow-x:auto;">
           <table id="tblAssistencias">
@@ -1576,12 +1582,13 @@
   const toDbAssistencia = a => ({
     id: a.id, event_id: a.eventId, time: a.time, local: a.local || '', person: a.person || '',
     age: (a.age===undefined?null:a.age), type: a.type, referral: a.referral,
-    responsible: a.responsible || '', procedure_notes: a.procedure || '', notes: a.notes || ''
+    responsible: a.responsible || '', procedure_notes: a.procedure || '', notes: a.notes || '',
+    day: a.day || null
   });
   const fromDbAssistencia = r => ({
     id: r.id, eventId: r.event_id, time: r.time, local: r.local, person: r.person,
     age: r.age, type: r.type, referral: r.referral, responsible: r.responsible,
-    procedure: r.procedure_notes, notes: r.notes
+    procedure: r.procedure_notes, notes: r.notes, day: r.day || ''
   });
   const toDbInvitation = i => ({
     id: i.id, event_id: i.eventId, provider_id: i.providerId, sent: !!i.sent,
@@ -2952,7 +2959,19 @@
     $('assCancelEdit').style.display = 'none';
     const now = new Date();
     $('assHora').value = now.toTimeString().slice(0,5);
+    preencherAssDia();
     renderResponsavelOptions();
+  }
+  // Campo "Dia" do formulário: só aparece em eventos de vários dias
+  function preencherAssDia(valor){
+    const ev = activeEventId ? eventById(activeEventId) : null;
+    const wrap = $('assDiaWrap'), sel = $('assDia');
+    if(!ev || !eventoVariosDias(ev)){ wrap.style.display = 'none'; sel.innerHTML = ''; sel.dataset.ev = ''; return; }
+    const dias = diasDoEvento(ev);
+    sel.innerHTML = dias.map(d=>`<option value="${d}">${escapeHtml(diaCurto(d))}</option>`).join('');
+    sel.value = (valor && dias.includes(valor)) ? valor : jornadaAtual(ev);
+    sel.dataset.ev = ev.id;
+    wrap.style.display = '';
   }
   $('assCancelEdit').addEventListener('click', resetAssistenciaForm);
 
@@ -2961,6 +2980,7 @@
     const editId = $('assId').value;
     const data = {
       eventId: activeEventId,
+      day: (()=>{ const ev = eventById(activeEventId); return (ev && eventoVariosDias(ev)) ? ($('assDia').value || jornadaAtual(ev)) : (ev ? ev.date : ''); })(),
       time: $('assHora').value,
       local: $('assLocal').value.trim(),
       person: $('assPessoa').value.trim(),
@@ -2996,18 +3016,36 @@
     if(empty) return;
     renderResponsavelOptions();
 
+    // Filtro por dia (eventos de vários dias)
+    const evAtual = eventById(activeEventId);
+    const multiAss = !!(evAtual && eventoVariosDias(evAtual));
+    const fSel = $('assDiaFiltro');
+    if(multiAss){
+      const diasEv = diasDoEvento(evAtual);
+      const atual = fSel.dataset.ev === activeEventId ? fSel.value : '';
+      fSel.innerHTML = '<option value="">Todos os dias</option>' + diasEv.map(d=>`<option value="${d}">${escapeHtml(diaCurto(d))}</option>`).join('');
+      fSel.value = diasEv.includes(atual) ? atual : '';
+      fSel.dataset.ev = activeEventId;
+      fSel.style.display = '';
+    }else{
+      fSel.innerHTML = ''; fSel.dataset.ev = ''; fSel.style.display = 'none';
+    }
+    if($('assId').value === '' && $('assDia').dataset.ev !== (multiAss ? activeEventId : '')) preencherAssDia();
+    const diaF = multiAss ? fSel.value : '';
+
     const search = $('searchAssistencias').value.trim().toLowerCase();
     let list = assistencesForEvent(activeEventId);
     if(search) list = list.filter(a => (a.person||'').toLowerCase().includes(search) || (a.local||'').toLowerCase().includes(search));
-    list = list.slice().sort((a,b)=> (a.time||'').localeCompare(b.time||''));
+    if(diaF) list = list.filter(a => diaAss(a, evAtual) === diaF);
+    list = ordenarAssistencias(list, evAtual);
 
     const tbody = document.querySelector('#tblAssistencias tbody');
     if(list.length===0){
-      tbody.innerHTML = `<tr class="empty-row"><td colspan="9">Ainda não há assistências registadas para este evento.</td></tr>`;
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="9">Ainda não há assistências registadas ${diaF ? 'neste dia' : 'para este evento'}.</td></tr>`;
     }else{
       tbody.innerHTML = list.map(a=>{
         return `<tr>
-          <td>${a.time||'—'}</td>
+          <td>${a.time||'—'}${multiAss && !diaF ? `<div style="font-size:12px;color:var(--ink-soft);">${escapeHtml(diaCurto(diaAss(a, evAtual)))}</div>` : ''}</td>
           <td>${escapeHtml(a.local||'—')}</td>
           <td>${escapeHtml(a.person||'—')}</td>
           <td>${a.age!=null ? a.age : '—'}</td>
@@ -3031,6 +3069,7 @@
         if(!a) return;
         $('assId').value = a.id;
         $('assHora').value = a.time || '';
+        preencherAssDia(a.day);
         $('assLocal').value = a.local || '';
         $('assPessoa').value = a.person || '';
         $('assIdade').value = a.age!=null ? a.age : '';
@@ -3055,6 +3094,161 @@
     $('totAltaLocal').textContent = list.filter(a=>a.referral==='Alta no local').length;
   }
   $('searchAssistencias').addEventListener('input', renderAssistencias);
+  $('assDiaFiltro').addEventListener('change', renderAssistencias);
+
+  // ---------- Exportação PDF das assistências (por evento ou por dia) ----------
+  let pdfLibLoading = null;
+  function carregarScript(src){
+    return new Promise((resolve, reject)=>{
+      const sc = document.createElement('script');
+      sc.src = src;
+      sc.onload = ()=> resolve();
+      sc.onerror = ()=> reject(new Error('Falha a carregar ' + src));
+      document.head.appendChild(sc);
+    });
+  }
+  function loadPdfLib(){
+    if(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable) return Promise.resolve(window.jspdf.jsPDF);
+    if(pdfLibLoading) return pdfLibLoading;
+    pdfLibLoading = (async ()=>{
+      if(!(window.jspdf && window.jspdf.jsPDF)) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
+      if(!window.jspdf.jsPDF.API.autoTable) await carregarScript('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js');
+      if(!window.jspdf.jsPDF.API.autoTable) throw new Error('Biblioteca PDF indisponível');
+      return window.jspdf.jsPDF;
+    })().catch(err=>{ pdfLibLoading = null; throw err; });
+    return pdfLibLoading;
+  }
+  // As fontes base do PDF só têm caracteres latinos: troca aspas/travessões tipográficos e remove o resto (ex.: emojis)
+  function pdfTxt(v){
+    return String(v == null ? '' : v)
+      .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/\u2022/g, '·')
+      .replace(/[^\n\x20-\x7E\u00A0-\u00FF]/g, '');
+  }
+  function diaLongo(d){
+    const t = new Date(d+'T00:00:00').toLocaleDateString('pt-PT', { weekday:'long', day:'2-digit', month:'2-digit', year:'numeric' });
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  function resumoAssistencias(list){
+    const n = list.length;
+    const transp = list.filter(a=>a.referral==='Transportado para hospital').length;
+    const alta = list.filter(a=>a.referral==='Alta no local').length;
+    const recusa = list.filter(a=>a.referral==='Recusa de assistência').length;
+    const tipos = {};
+    list.forEach(a=>{ const t = a.type || 'Outro'; tipos[t] = (tipos[t]||0) + 1; });
+    const porTipo = Object.entries(tipos).sort((a,b)=>b[1]-a[1]).map(([t,c])=>`${t}: ${c}`).join('   ·   ');
+    return { n, transp, alta, recusa, porTipo };
+  }
+  async function exportAssistenciasPdf(){
+    const ev = activeEventId ? eventById(activeEventId) : null;
+    if(!ev){ showToast('Seleciona um evento primeiro'); return; }
+    const multi = eventoVariosDias(ev);
+    const diaF = multi ? $('assDiaFiltro').value : '';
+    const diasEv = diasDoEvento(ev);
+    const todas = assistencesForEvent(ev.id);
+    const dias = diaF ? [diaF] : diasEv;
+    const seccoes = dias.map(d => ({ dia: d, lista: ordenarAssistencias(todas.filter(a => diaAss(a, ev) === d), ev) }));
+    // Registos com um dia fora das datas atuais do evento (ex.: datas alteradas depois) — aparecem no fim para não se perderem
+    if(!diaF){
+      const fora = ordenarAssistencias(todas.filter(a => !diasEv.includes(diaAss(a, ev))), ev);
+      if(fora.length) seccoes.push({ dia: null, lista: fora });
+    }
+    const incluidas = seccoes.reduce((acc, sc)=> acc.concat(sc.lista), []);
+
+    const btn = $('btnAssPdf'); const txtBtn = btn.textContent;
+    btn.disabled = true; btn.textContent = 'A gerar PDF…';
+    try{
+      const JsPDF = await loadPdfLib();
+      const doc = new JsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
+      const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 14;
+      const LIMA = [198, 242, 91], ESCURO = [24, 24, 24], CINZA = [110, 110, 110];
+
+      // Cabeçalho
+      let x = M;
+      const logo = document.querySelector('.brand-mark img');
+      if(logo && /^data:image\/png/.test(logo.src)){
+        try{ doc.addImage(logo.src, 'PNG', M, 10, 18, 18); x = M + 22; }catch(e){ /* sem logo */ }
+      }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...ESCURO);
+      doc.text(pdfTxt('Relatório de Assistências'), x, 16);
+      doc.setFontSize(12);
+      doc.text(pdfTxt(ev.name || ''), x, 22.5);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...CINZA);
+      const horario = (ev.timeStart||ev.timeEnd) ? `${(ev.timeStart||'-').slice(0,5)}-${(ev.timeEnd||'-').slice(0,5)}` : '';
+      const local = [ev.location, ev.morada].filter(Boolean).join(', ');
+      const linhaInfo = [`Data: ${dataEventoTxt(ev)}`, horario ? `Horário: ${horario}` : '', local ? `Local: ${local}` : '', ev.serviceType ? `Tipo: ${ev.serviceType}` : ''].filter(Boolean).join('   ·   ');
+      doc.text(pdfTxt(linhaInfo), x, 28);
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(...ESCURO);
+      doc.text(pdfTxt(diaF ? `Dia: ${diaLongo(diaF)}` : (multi ? 'Todos os dias do evento' : '')), W - M, 16, { align:'right' });
+      doc.setDrawColor(...LIMA); doc.setLineWidth(0.8); doc.line(M, 32, W - M, 32);
+
+      // Resumo
+      const r = resumoAssistencias(incluidas);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...ESCURO);
+      doc.text(pdfTxt(`Total de assistências: ${r.n}      Transportados para hospital: ${r.transp}      Alta no local: ${r.alta}      Recusa de assistência: ${r.recusa}`), M, 38.5);
+      let y = 38.5;
+      if(r.porTipo){
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...CINZA);
+        const linhas = doc.splitTextToSize(pdfTxt('Por tipo:  ' + r.porTipo), W - 2*M);
+        doc.text(linhas, M, 43.5); y = 43.5 + (linhas.length - 1) * 4;
+      }
+      y += 8;
+
+      const colunas = ['Hora', 'Local', 'Pessoa', 'Idade', 'Tipo', 'Encaminhamento', 'Responsável', 'Procedimento', 'Observações'].map(pdfTxt);
+      const linhaTabela = a => [a.time || '-', a.local || '-', a.person || '-', a.age != null ? String(a.age) : '-', a.type || '-', a.referral || '-', a.responsible || '-', a.procedure || '-', a.notes || '-'].map(pdfTxt);
+      const tabela = (lista, inicioY) => {
+        doc.autoTable({
+          head: [colunas], body: lista.map(linhaTabela), startY: inicioY,
+          margin: { top: 14, left: M, right: M, bottom: 16 },
+          theme: 'grid', rowPageBreak: 'avoid',
+          styles: { font:'helvetica', fontSize: 8.5, cellPadding: 1.8, overflow:'linebreak', valign:'top', textColor: ESCURO, lineColor: [210,210,210], lineWidth: 0.2 },
+          headStyles: { fillColor: ESCURO, textColor: [255,255,255], fontStyle:'bold' },
+          alternateRowStyles: { fillColor: [246, 246, 246] },
+          columnStyles: { 0:{cellWidth:13}, 1:{cellWidth:26}, 2:{cellWidth:30}, 3:{cellWidth:13, halign:'center'}, 4:{cellWidth:27}, 5:{cellWidth:36}, 6:{cellWidth:30}, 7:{cellWidth:47}, 8:{cellWidth:47} }
+        });
+        return doc.lastAutoTable.finalY;
+      };
+      const titulosSeccao = multi && !diaF;
+      seccoes.forEach(sc=>{
+        if(titulosSeccao){
+          if(y > H - 32){ doc.addPage(); y = 18; }
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...ESCURO);
+          const titulo = sc.dia ? `${diaLongo(sc.dia)} - ${sc.lista.length} assistência${sc.lista.length===1?'':'s'}` : `Sem dia correspondente às datas do evento - ${sc.lista.length}`;
+          doc.text(pdfTxt(titulo), M, y);
+          y += 2.5;
+        }
+        if(sc.lista.length){
+          y = tabela(sc.lista, y) + 8;
+        }else{
+          doc.setFont('helvetica', 'italic'); doc.setFontSize(9); doc.setTextColor(...CINZA);
+          doc.text(pdfTxt('Sem assistências registadas.'), M, y + 4.5);
+          y += 12;
+        }
+      });
+
+      // Rodapé em todas as páginas
+      const total = doc.internal.getNumberOfPages();
+      const agora = new Date();
+      const gerado = `Gerado em ${agora.toLocaleDateString('pt-PT')} às ${agora.toTimeString().slice(0,5)}`;
+      for(let i = 1; i <= total; i++){
+        doc.setPage(i);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...CINZA);
+        doc.text(pdfTxt(`AFSS · Relatório de Assistências · ${ev.name || ''}`), M, H - 8);
+        doc.text(pdfTxt(`${gerado}   ·   Página ${i} de ${total}`), W - M, H - 8, { align:'right' });
+      }
+
+      const parteDia = diaF ? diaF.split('-').reverse().join('-') : (multi ? 'todos os dias' : (ev.date||'').split('-').reverse().join('-'));
+      const nome = `Assistencias - ${ev.name || 'evento'} - ${parteDia}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+      doc.save(nome + '.pdf');
+      showToast('PDF exportado');
+    }catch(err){
+      console.error(err);
+      showToast('Não foi possível gerar o PDF. Verifica a ligação à internet e tenta outra vez.');
+    }finally{
+      btn.disabled = false; btn.textContent = txtBtn;
+    }
+  }
+  $('btnAssPdf').addEventListener('click', exportAssistenciasPdf);
 
   // ================= PRESTADORES =================
   function renderPrTipoFilterOptions(){
@@ -4452,6 +4646,28 @@
   }
   function eventoVariosDias(ev){ return diasDoEvento(ev).length > 1; }
   function diaCurto(d){ return new Date(d+'T00:00:00').toLocaleDateString('pt-PT', { weekday:'short', day:'2-digit', month:'2-digit' }).replace('.', ''); }
+  // Dia (jornada) do evento a decorrer agora: hoje, ou ontem se o evento passa da meia-noite e ainda não chegou a hora de fim
+  function diaLocalISO(dt){ return new Date(dt.getTime() - dt.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+  function jornadaAtual(ev){
+    if(!ev) return '';
+    const dias = diasDoEvento(ev);
+    if(dias.length <= 1) return ev.date;
+    const agora = new Date();
+    let d = diaLocalISO(agora);
+    const ini = (ev.timeStart||'').slice(0,5), fim = (ev.timeEnd||'').slice(0,5);
+    if(ini && fim && fim <= ini && agora.toTimeString().slice(0,5) < fim) d = diaLocalISO(new Date(agora.getTime() - 86400000));
+    if(d < dias[0]) d = dias[0];
+    if(d > dias[dias.length-1]) d = dias[dias.length-1];
+    return d;
+  }
+  function diaAss(a, ev){ return a.day || (ev ? ev.date : ''); }
+  // Ordena por dia e hora; nos eventos que passam a meia-noite, as horas depois da meia-noite ficam no fim da jornada
+  function ordenarAssistencias(list, ev){
+    const ini = ev ? (ev.timeStart||'').slice(0,5) : '', fim = ev ? (ev.timeEnd||'').slice(0,5) : '';
+    const cruza = !!(ini && fim && fim <= ini);
+    const chave = a => diaAss(a, ev) + '|' + ((cruza && (a.time||'') < ini) ? '1' : '0') + (a.time||'');
+    return list.slice().sort((a,b)=> chave(a).localeCompare(chave(b)));
+  }
   // Valor total a receber no evento (horas por dia x dias x valor/hora), mostrado ao colaborador em vez do valor/hora
   function valorTotalEvento(ev, rate){
     if(!ev) return null;
@@ -5058,6 +5274,7 @@
     const p = providers.find(x=>x.id===currentProviderId);
     const data = {
       eventId: eventId,
+      day: jornadaAtual(eventById(eventId)),
       time: $('pAssHora').value,
       local: $('pAssLocal').value.trim(),
       person: $('pAssPessoa').value.trim(),
