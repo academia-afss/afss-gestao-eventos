@@ -781,7 +781,10 @@
       <div class="panel steel">
         <div class="panel-head">
           <h2>Resumo de pessoal</h2>
-          <button class="btn ghost small" id="btnExportCsv">Exportar CSV</button>
+          <div class="row-actions" style="margin:0;">
+            <button class="btn amber small" id="btnValidarTodos" style="display:none;">Validar horários</button>
+            <button class="btn ghost small" id="btnExportCsv">Exportar CSV</button>
+          </div>
         </div>
         <div class="panel-body" style="padding-bottom:0;">
           <div class="toolbar">
@@ -1333,6 +1336,10 @@
           <div class="panel-head"><h2>Os meus honorários</h2></div>
           <div class="panel-body">
             <p class="hint" style="margin:0 0 14px 0;">Marca "Recibo emitido" depois de entregares o recibo à AFSS para pagamento.</p>
+            <div style="border:1px solid var(--line);border-left:3px solid var(--amber);padding:10px 12px;margin:0 0 14px 0;font-size:14px;">
+              <div style="font-size:12px;color:var(--ink-soft);margin-bottom:3px;">Dados para emitir o recibo verde (depois de a AFSS validar o teu horário)</div>
+              <strong>AFSS Formação, Saúde e Segurança, Lda</strong> · NIF <strong>519203500</strong>
+            </div>
             <div style="overflow-x:auto;">
             <table id="tblRecibos">
               <thead>
@@ -1397,6 +1404,24 @@
     <div class="modal-actions">
       <button class="btn ghost" id="confirmCancel">Cancelar</button>
       <button class="btn danger" id="confirmOk">Eliminar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="validarBackdrop">
+  <div class="modal" style="max-width:460px;">
+    <h3>Validar horário</h3>
+    <p id="validarSub"></p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div class="field"><label for="valInicio">Entrada</label><input type="time" id="valInicio"></div>
+      <div class="field"><label for="valFim">Saída</label><input type="time" id="valFim"></div>
+    </div>
+    <p id="validarReal" style="font-size:13px;color:var(--ink-soft);margin:6px 0 0;display:none;"></p>
+    <p id="validarResumo" style="font-weight:600;margin:10px 0 0;"></p>
+    <p style="font-size:13px;color:var(--ink-soft);margin:10px 0 0;">O colaborador recebe um email a informar que o horário foi validado e que já pode emitir o recibo verde, com os dados de faturação da AFSS (nome e NIF).</p>
+    <div class="modal-actions" style="margin-top:14px;">
+      <button class="btn ghost" id="validarCancel">Cancelar</button>
+      <button class="btn amber" id="validarOk">Validar e notificar</button>
     </div>
   </div>
 </div>
@@ -1567,7 +1592,8 @@
     id: r.id, eventId: r.event_id, providerId: r.provider_id, name: r.name,
     day: r.day, timeStart: r.time_start, timeEnd: r.time_end, local: r.local,
     area: r.area, rate: r.rate, absent: r.absent, absentReason: r.absent_reason,
-    notes: r.notes, receiptIssued: r.receipt_issued, notified: r.notified, checkinAt: r.checkin_at || null, checkoutAt: r.checkout_at || null, checkinBy: r.checkin_by || null, checkoutBy: r.checkout_by || null
+    notes: r.notes, receiptIssued: r.receipt_issued, notified: r.notified, checkinAt: r.checkin_at || null, checkoutAt: r.checkout_at || null, checkinBy: r.checkin_by || null, checkoutBy: r.checkout_by || null,
+    hoursValidatedAt: r.hours_validated_at || null, hoursValidatedBy: r.hours_validated_by || null
   });
   const toDbProvider = p => ({
     id: p.id, name: p.name, email: (p.email||'').trim().toLowerCase(), contact: p.contact || '', service_type: p.serviceType,
@@ -2676,6 +2702,108 @@
     $('pesDiasTodos').addEventListener('change', (e)=>{ pesDiasSel = new Set(e.target.checked ? dias : [dias[0]]); renderPesDias(); });
     if(!$('pesDia').value || !dias.includes($('pesDia').value)) $('pesDia').value = dias[0];
   }
+  // ---------- Validação do horário pela gestão (após o evento) ----------
+  function podeValidarHorario(s){ return !!(s.providerId && !s.absent && s.day && s.timeStart && s.timeEnd && s.day <= diaLocalISO(new Date())); }
+  function validacaoAcaoHtml(s){
+    if(s.hoursValidatedAt){
+      const quando = new Date(s.hoursValidatedAt).toLocaleString('pt-PT', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+      return `<span class="tag ok" title="Validado${s.hoursValidatedBy ? ' por ' + escapeHtml(s.hoursValidatedBy) : ''} em ${quando}">Horário validado</span>`
+        + `<a href="#" data-action="anular-validacao" data-id="${s.id}" style="font-size:12px;color:var(--ink-soft);">Anular</a>`;
+    }
+    return podeValidarHorario(s) ? `<button class="btn amber small" data-action="validar-horario" data-id="${s.id}">Validar horário</button>` : '';
+  }
+  function rateDoRegisto(s){
+    const ev = eventById(s.eventId);
+    return (s.rate !== undefined && s.rate !== null && s.rate !== '') ? parseFloat(s.rate) : (ev ? ev.rate : 25);
+  }
+  let validarStaffId = null;
+  function atualizarResumoValidacao(){
+    const s = staff.find(x=>x.id===validarStaffId);
+    if(!s) return;
+    const h = hoursFromShift(s.day, $('valInicio').value, $('valFim').value);
+    $('validarResumo').textContent = h ? `${fmtHours(h)} · ${fmtEuro(h * rateDoRegisto(s))} a receber` : 'Indica a hora de entrada e de saída.';
+  }
+  function abrirValidacao(id){
+    const s = staff.find(x=>x.id===id);
+    if(!s) return;
+    validarStaffId = id;
+    const ev = eventById(s.eventId);
+    $('validarSub').innerHTML = `<strong>${escapeHtml(s.name)}</strong> · ${escapeHtml(ev ? ev.name : '')} · ${new Date(s.day+'T00:00:00').toLocaleDateString('pt-PT')}`;
+    $('valInicio').value = s.timeStart || '';
+    $('valFim').value = s.timeEnd || '';
+    const real = $('validarReal');
+    if(s.checkinAt || s.checkoutAt){
+      real.innerHTML = `Registo de entrada/saída: ${s.checkinAt ? 'entrada ' + horaCurta(s.checkinAt) : 'sem entrada'} · ${s.checkoutAt ? 'saída ' + horaCurta(s.checkoutAt) : 'sem saída'}`
+        + ((s.checkinAt && s.checkoutAt) ? ` · <a href="#" id="validarUsarReal" style="color:var(--amber);">Usar estas horas</a>` : '');
+      real.style.display = '';
+      const usar = $('validarUsarReal');
+      if(usar) usar.addEventListener('click', e=>{ e.preventDefault(); $('valInicio').value = horaCurta(s.checkinAt); $('valFim').value = horaCurta(s.checkoutAt); atualizarResumoValidacao(); });
+    }else{
+      real.style.display = 'none';
+      real.innerHTML = '';
+    }
+    atualizarResumoValidacao();
+    $('validarBackdrop').classList.add('show');
+  }
+  async function marcarValidado(ids){
+    const agora = new Date().toISOString(), por = currentManagerEmail || '';
+    if(sb){
+      const { error } = await sb.from('staff').update({ hours_validated_at: agora, hours_validated_by: por }).in('id', ids);
+      if(error){ console.error(error); showToast('Não foi possível validar. Tenta outra vez.'); return false; }
+    }
+    ids.forEach(id=>{ const x = staff.find(y=>y.id===id); if(x){ x.hoursValidatedAt = agora; x.hoursValidatedBy = por; } });
+    return true;
+  }
+  async function anularValidacao(id){
+    const s = staff.find(x=>x.id===id);
+    if(!s) return;
+    if(!confirm(`Anular a validação do horário de ${s.name}? Podes voltar a validar depois (o colaborador recebe um novo email).`)) return;
+    if(sb){
+      const { error } = await sb.from('staff').update({ hours_validated_at: null, hours_validated_by: null }).eq('id', id);
+      if(error){ console.error(error); showToast('Não foi possível anular. Tenta outra vez.'); return; }
+    }
+    s.hoursValidatedAt = null; s.hoursValidatedBy = null;
+    showToast('Validação anulada');
+    renderAll();
+  }
+  $('valInicio').addEventListener('input', atualizarResumoValidacao);
+  $('valFim').addEventListener('input', atualizarResumoValidacao);
+  $('validarCancel').addEventListener('click', ()=>{ validarStaffId = null; $('validarBackdrop').classList.remove('show'); });
+  $('validarOk').addEventListener('click', async ()=>{
+    const s = staff.find(x=>x.id===validarStaffId);
+    if(!s) return;
+    const ini = $('valInicio').value, fim = $('valFim').value;
+    if(!ini || !fim){ showToast('Indica a hora de entrada e de saída'); return; }
+    const btn = $('validarOk');
+    btn.disabled = true;
+    try{
+      if(ini !== s.timeStart || fim !== s.timeEnd){
+        s.timeStart = ini; s.timeEnd = fim;
+        await saveStaff();
+      }
+      if(await marcarValidado([s.id])){
+        $('validarBackdrop').classList.remove('show');
+        validarStaffId = null;
+        showToast(`Horário validado — ${s.name} vai receber um email`);
+        renderAll();
+      }
+    }finally{
+      btn.disabled = false;
+    }
+  });
+  $('btnValidarTodos').addEventListener('click', async ()=>{
+    const lista = staffForEvent(activeEventId).filter(x=> podeValidarHorario(x) && !x.hoursValidatedAt);
+    if(!lista.length) return;
+    const pergunta = lista.length === 1
+      ? 'Validar o horário deste registo tal como aparece na tabela?'
+      : `Validar os horários de ${lista.length} registos tal como aparecem na tabela?`;
+    if(!confirm(pergunta + ' Cada colaborador recebe um email a informar que já pode emitir o recibo verde.')) return;
+    if(await marcarValidado(lista.map(x=>x.id))){
+      showToast(lista.length === 1 ? 'Horário validado' : `${lista.length} horários validados`);
+      renderAll();
+    }
+  });
+
   function registoTurnoCellHtml(s){
     if(s.absent) return '<span style="color:var(--ink-soft);">—</span>';
     const linhas = [];
@@ -2748,8 +2876,14 @@
     if(diasEscolhidos && !diasEscolhidos.length){ showToast('Marca pelo menos um dia do turno'); return; }
     if(editId){
       const idx = staff.findIndex(s=>s.id===editId);
-      if(idx>-1) staff[idx] = {...staff[idx], ...data};
-      showToast('Registo atualizado');
+      let invalidou = false;
+      if(idx>-1){
+        const antes = staff[idx];
+        const nr = v => (v === null || v === undefined || v === '') ? null : Number(v);
+        invalidou = !!antes.hoursValidatedAt && (antes.day !== data.day || antes.timeStart !== data.timeStart || antes.timeEnd !== data.timeEnd || nr(antes.rate) !== nr(data.rate) || !!antes.absent !== !!data.absent);
+        staff[idx] = {...staff[idx], ...data, ...(invalidou ? { hoursValidatedAt: null, hoursValidatedBy: null } : {})};
+      }
+      showToast(invalidou ? 'Registo atualizado — o horário mudou e tem de ser validado outra vez' : 'Registo atualizado');
     }else if(diasEscolhidos){
       diasEscolhidos.forEach(dia=>{
         const h = ($('pesHorarioColab').checked && pesHorasColab && pesHorasColab[dia]) || null;
@@ -2816,6 +2950,9 @@
     if(empty) return;
 
     const ev = eventById(activeEventId);
+    const porValidarEv = staffForEvent(activeEventId).filter(x=> podeValidarHorario(x) && !x.hoursValidatedAt);
+    $('btnValidarTodos').style.display = porValidarEv.length ? '' : 'none';
+    $('btnValidarTodos').textContent = `Validar horários (${porValidarEv.length})`;
     $('pessoalTaxaBadge').textContent = ev ? AREAS.map(a=>`${areaShortLabel(a)} ${fmtEuro(eventRateForArea(ev,a))}/h`).join(' · ') : '';
     renderPessoalDisponiveis(ev);
 
@@ -2849,6 +2986,7 @@
           <td style="max-width:180px;white-space:normal;">${escapeHtml(s.notes||'—')}</td>
           <td>
             <div class="row-actions">
+              ${validacaoAcaoHtml(s)}
               <button class="btn ghost small" data-action="edit-pes" data-id="${s.id}">Editar</button>
               <button class="btn danger small" data-action="del-pes" data-id="${s.id}">Eliminar</button>
             </div>
@@ -2857,6 +2995,8 @@
       }).join('');
     }
 
+    tbody.querySelectorAll('[data-action="validar-horario"]').forEach(b=> b.addEventListener('click', ()=> abrirValidacao(b.dataset.id)));
+    tbody.querySelectorAll('[data-action="anular-validacao"]').forEach(b=> b.addEventListener('click', e=>{ e.preventDefault(); anularValidacao(b.dataset.id); }));
     tbody.querySelectorAll('[data-action="toggle-receipt"]').forEach(el=>{
       el.addEventListener('click', async ()=>{
         const s = staff.find(x=>x.id===el.dataset.id);
@@ -4646,6 +4786,8 @@
   }
   function eventoVariosDias(ev){ return diasDoEvento(ev).length > 1; }
   function diaCurto(d){ return new Date(d+'T00:00:00').toLocaleDateString('pt-PT', { weekday:'short', day:'2-digit', month:'2-digit' }).replace('.', ''); }
+  // Dados de faturação da AFSS para os recibos verdes dos colaboradores
+  const DADOS_FATURACAO_AFSS = { nome: 'AFSS Formação, Saúde e Segurança, Lda', nif: '519203500' };
   // Dia (jornada) do evento a decorrer agora: hoje, ou ontem se o evento passa da meia-noite e ainda não chegou a hora de fim
   function diaLocalISO(dt){ return new Date(dt.getTime() - dt.getTimezoneOffset()*60000).toISOString().slice(0,10); }
   function jornadaAtual(ev){
@@ -4899,6 +5041,16 @@
     if(rc.status === 'validado') return rc.paidAt ? '<span class="tag ok">Liquidado</span>' : rc.sentFinanceAt ? '<span class="tag ok">Validado · enviado ao financeiro</span>' : '<span class="tag ok">Validado</span>';
     if(rc.status === 'rejeitado') return '<span class="tag low">Rejeitado</span>';
     return '<span class="tag future">Por validar</span>';
+  }
+  // Estado da validação do horário, visto pelo colaborador
+  function validacaoProvHtml(s){
+    if(s.absent) return '';
+    if(s.hoursValidatedAt){
+      const temRecibo = !!receiptForStaff(s.id);
+      return `<div style="font-size:12px;color:var(--success);margin-bottom:5px;">✓ Horário validado${temRecibo ? '' : ' — já podes emitir o recibo'}</div>`;
+    }
+    if(s.day && s.day <= diaLocalISO(new Date())) return `<div style="font-size:12px;color:var(--ink-soft);margin-bottom:5px;">Horário por validar pela AFSS</div>`;
+    return '';
   }
   function reciboVerdeCellHtml(s){
     const rc = receiptForStaff(s.id);
@@ -5349,7 +5501,7 @@
         <td>${fmtEuro(rate)}</td>
         <td>${fmtEuro(val)}</td>
         <td><span class="toggle-pill ${s.receiptIssued?'yes':'no'}" data-action="prov-toggle-receipt" data-id="${s.id}">${s.receiptIssued?'Sim':'Não'}</span></td>
-        <td style="min-width:150px;">${reciboVerdeCellHtml(s)}</td>
+        <td style="min-width:150px;">${validacaoProvHtml(s)}${reciboVerdeCellHtml(s)}</td>
       </tr>`;
     }).join('');
     $('provTotalReceber').textContent = fmtEuro(totalVal);
