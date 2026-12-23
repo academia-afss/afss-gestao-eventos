@@ -1057,7 +1057,7 @@
             <option value="rejeitada">Rejeitadas</option>
             <option value="todas">Todas</option>
           </select>
-          <select id="recFuncao"><option value="">Todas as funções</option><option>Coordenador</option><option>Médico</option><option>Enfermeiro</option><option>Técnico</option></select>
+          <select id="recFuncao"><option value="">Todas as funções</option><option>Médico</option><option>Enfermeiro</option><option>TAT</option><option>TAS</option><option>Nadador-salvador</option><option>Outro</option></select>
           <input type="text" id="recPesquisa" placeholder="Pesquisar nome, localidade ou email…">
         </div>
         <div id="recList" class="ev-list"></div>
@@ -1484,7 +1484,7 @@
     <h3>Aprovar candidatura</h3>
     <p id="recAprovarSub" style="margin:0 0 10px;"></p>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-      <div class="field"><label for="recAprovarFuncao">Função</label><select id="recAprovarFuncao"><option>Coordenador</option><option>Médico</option><option>Enfermeiro</option><option>Técnico</option></select></div>
+      <div class="field"><label for="recAprovarFuncao">Tipo na lista de prestadores</label><select id="recAprovarFuncao"><option>Coordenador</option><option>Médico</option><option>Enfermeiro</option><option>Técnico</option></select></div>
       <div class="field"><label for="recAprovarTaxa">Tarifa sugerida (€/hora)</label><input type="number" id="recAprovarTaxa" min="0" step="0.5" placeholder="Opcional"></div>
     </div>
     <p id="recAprovarAviso" style="font-size:13px;color:var(--amber);margin:10px 0 0;display:none;"></p>
@@ -2323,6 +2323,9 @@
   const CAND_ANEXOS = { cc:'Documento de identificação', registo_criminal:'Registo criminal', cv:'Currículo (CV)', foto:'Fotografia',
     cartao_profissional:'Cartão profissional', certificado:'Certificado', iban:'Comprovativo de IBAN', seguro:'Seguro de acidentes de trabalho' };
   const recOpen = new Set();
+  const candFuncaoTxt = c => c.funcao === 'Outro' ? (c.funcao_outra ? 'Outro: ' + c.funcao_outra : 'Outro') : (c.funcao || '');
+  const CAND_OBRIG = [['cc','Documento de identificação'], ['registo_criminal','Registo criminal'], ['cartao_profissional','Cartão profissional']];
+  const candDocsEmFalta = c => { const a = Array.isArray(c.anexos) ? c.anexos : []; return CAND_OBRIG.filter(([t])=> !a.some(x=> x.tipo === t)).map(([,n])=> n); };
   let recAprovarId = null;
   async function loadCandidaturas(){
     if(!sb) return;
@@ -2340,10 +2343,9 @@
   const dataPT = d => d ? new Date(String(d).length === 10 ? d + 'T00:00:00' : d).toLocaleDateString('pt-PT') : '—';
   function candDocsHtml(c){
     const anexos = Array.isArray(c.anexos) ? c.anexos : [];
-    const temCC = anexos.some(a=> a.tipo === 'cc'), temRC = anexos.some(a=> a.tipo === 'registo_criminal');
-    const falta = [!temCC ? 'Documento de identificação' : '', !temRC ? 'Registo criminal' : ''].filter(Boolean);
+    const falta = candDocsEmFalta(c);
     return `<div class="ev-section"><div class="ev-k">Documentos anexados (${anexos.length})</div>
-      ${falta.length ? `<div style="color:var(--danger);font-size:13px;margin:4px 0;">Em falta: ${falta.join(' e ')}</div>` : ''}
+      ${falta.length ? `<div style="color:var(--danger);font-size:13px;margin:4px 0;">Em falta: ${falta.join(', ')}</div>` : ''}
       ${anexos.length ? `<div class="row-actions" style="margin-top:6px;flex-wrap:wrap;">${anexos.map(a=>
         `<button type="button" class="btn ghost small" data-recdoc="${escapeHtml(a.path)}" title="${escapeHtml(a.nome || '')}">${escapeHtml(CAND_ANEXOS[a.tipo] || a.tipo)}</button>`).join('')}</div>`
         : '<div class="ev-v" style="color:var(--ink-soft);">Nenhum documento.</div>'}</div>`;
@@ -2362,11 +2364,11 @@
       <div class="ev-head" data-rid="${c.id}">
         <div class="ev-date"><span class="d">${rec.getDate()}</span><span class="m">${escapeHtml(rec.toLocaleDateString('pt-PT', { month:'short' }).replace('.', ''))}</span></div>
         <div class="ev-main">
-          <div class="ev-title">${escapeHtml(c.nome)}<span class="ev-type">${escapeHtml(c.funcao || '')}</span></div>
+          <div class="ev-title">${escapeHtml(c.nome)}<span class="ev-type">${escapeHtml(candFuncaoTxt(c))}</span></div>
           <div class="ev-sub">${[c.localidade + (c.concelho && c.concelho !== c.localidade ? ' (' + c.concelho + ')' : ''), c.telefone, `recebida ${rec.toLocaleDateString('pt-PT')}`].filter(Boolean).map(escapeHtml).join(' · ')}</div>
         </div>
         <div class="ev-side">
-          <span class="tag ${anexos.some(a=>a.tipo==='cc') && anexos.some(a=>a.tipo==='registo_criminal') ? 'ok' : 'low'}">${anexos.length} doc.</span>
+          <span class="tag ${candDocsEmFalta(c).length ? 'low' : 'ok'}">${anexos.length} doc.</span>
           <select class="ev-status ${st.cls}" data-recestado="${c.id}" ${c.estado==='aprovada' ? 'disabled title="Candidatura já aprovada"' : ''}>${CAND_ESTADOS.filter(x=> x.key !== 'aprovada' || c.estado === 'aprovada').map(x=>`<option value="${x.key}" ${x.key===c.estado?'selected':''}>${x.label}</option>`).join('')}</select>
           <span class="ev-caret">▶</span>
         </div>
@@ -2375,7 +2377,7 @@
         <div class="ev-grid">
           ${candCampo('Email', `<a href="mailto:${escapeHtml(c.email)}" style="color:var(--amber);">${escapeHtml(c.email)}</a>`)}
           ${candCampo('Telemóvel', c.telefone ? `<a href="tel:${escapeHtml(c.telefone)}" style="color:var(--amber);">${escapeHtml(c.telefone)}</a>` : '')}
-          ${candCampo('Função', escapeHtml(c.funcao))}
+          ${candCampo('Função', escapeHtml(candFuncaoTxt(c)))}
           ${candCampo('Cédula profissional', escapeHtml(c.cedula_profissional))}
           ${candCampo('Data de nascimento', c.data_nascimento ? `${dataPT(c.data_nascimento)}${idade ? ` <span style="color:var(--ink-soft);">(${idade})</span>` : ''}` : '')}
           ${candCampo('CC / Passaporte', c.doc_identificacao ? `${escapeHtml(c.doc_identificacao)}<br><span style="font-size:12.5px;color:${docExpirado ? 'var(--danger)' : 'var(--ink-soft)'};">válido até ${dataPT(c.doc_validade)}${docExpirado ? ' — fora da validade' : ''}</span>` : '')}
@@ -2461,11 +2463,12 @@
     const anexos = Array.isArray(c.anexos) ? c.anexos : [];
     const existe = providers.find(p=> (p.email||'').toLowerCase() === (c.email||'').toLowerCase());
     $('recAprovarSub').innerHTML = `<strong>${escapeHtml(c.nome)}</strong> · ${escapeHtml(c.email)}`;
-    $('recAprovarFuncao').value = c.funcao || 'Técnico';
+    $('recAprovarFuncao').value = AREAS.includes(c.funcao) ? c.funcao : 'Técnico';
     $('recAprovarTaxa').value = existe && existe.suggestedRate != null ? existe.suggestedRate : '';
     const avisos = [];
     if(existe) avisos.push(`Já existe um prestador com este email (${escapeHtml(existe.name)}). A ficha dele é atualizada com a função e a tarifa, e os documentos juntam-se aos que já tem.`);
-    if(!anexos.some(a=>a.tipo==='cc') || !anexos.some(a=>a.tipo==='registo_criminal')) avisos.push('Atenção: faltam documentos obrigatórios nesta ficha.');
+    if(!AREAS.includes(c.funcao)) avisos.push(`Função na ficha: <strong>${escapeHtml(candFuncaoTxt(c))}</strong>. Escolhe o tipo com que fica na lista de prestadores (a função da ficha continua registada na candidatura${existe ? '' : ' e nas notas do prestador'}).`);
+    if(candDocsEmFalta(c).length) avisos.push('Atenção: faltam documentos obrigatórios nesta ficha (' + candDocsEmFalta(c).join(', ') + ').');
     $('recAprovarAviso').innerHTML = avisos.join('<br>');
     $('recAprovarAviso').style.display = avisos.length ? 'block' : 'none';
     $('recAprovarBackdrop').classList.add('show');
@@ -2515,7 +2518,7 @@
         ${linha('Morada', c.morada)}${linha('Código postal / Localidade', [c.codigo_postal, c.localidade].filter(Boolean).join(' '))}${linha('Concelho', c.concelho)}
         ${linha('Habilitações literárias', c.habilitacoes)}${linha('Profissão', c.profissao)}${linha('Email', c.email)}${linha('Telemóvel', c.telefone)}</table>
       <h2>Função e experiência</h2><table>
-        ${linha('Função', c.funcao)}${linha('N.º de cédula profissional', c.cedula_profissional)}${linha('Formação e certificações', [lista(c.certificacoes), c.certificacao_outra].filter(Boolean).join(', '))}
+        ${linha('Função', candFuncaoTxt(c))}${linha('N.º de cédula profissional', c.cedula_profissional)}${linha('Formação e certificações', [lista(c.certificacoes), c.certificacao_outra].filter(Boolean).join(', '))}
         ${linha('Disponibilidade', lista(c.disponibilidade))}${linha('Zonas onde pode trabalhar', c.zonas)}${linha('Experiência', c.experiencia)}</table>
       <h2>Dados para pagamento</h2><table>${linha('Banco', c.banco)}${linha('IBAN', c.iban)}</table>
       <h2>Documentos anexados</h2><table>${anexos.length ? anexos.map(a=> linha(CAND_ANEXOS[a.tipo] || a.tipo, a.nome)).join('') : linha('—', 'Nenhum')}</table>
