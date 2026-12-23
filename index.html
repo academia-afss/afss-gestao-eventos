@@ -481,6 +481,7 @@
     <button class="nav-tab" data-view="pessoal">Pessoal</button>
     <button class="nav-tab" data-view="assistencias">Assistências</button>
     <button class="nav-tab" data-view="prestadores">Prestadores<span class="nav-badge" id="navBadgePrestadores" style="display:none;"></span></button>
+    <button class="nav-tab" data-view="recrutamento">Recrutamento<span class="nav-badge" id="navBadgeRecrutamento" style="display:none;"></span></button>
     <button class="nav-tab" data-view="alertas">Alertas<span class="nav-badge" id="navBadgeAlertas" style="display:none;"></span></button>
     <button class="nav-tab" data-view="faturacao">Faturação</button>
     <button class="nav-tab" data-view="stock">Stock</button>
@@ -1029,6 +1030,41 @@
     </div>
   </section>
 
+  <!-- ============ RECRUTAMENTO ============ -->
+  <section class="view" id="view-recrutamento">
+    <div class="panel">
+      <div class="panel-head"><h2>Link da ficha de candidatura</h2></div>
+      <div class="panel-body">
+        <p class="hint" style="margin:0 0 12px 0;">Partilha este link com quem quer colaborar com a AFSS. A pessoa preenche logo todos os dados (identificação, função, certificações, disponibilidade e IBAN) e anexa os documentos. As fichas aparecem em baixo e os gestores recebem um email sempre que chega uma nova.</p>
+        <div class="toolbar" style="margin-bottom:0;">
+          <input type="text" id="recLink" readonly style="flex:1;min-width:240px;">
+          <button type="button" class="btn amber small" id="recCopiar">Copiar link</button>
+          <button type="button" class="btn ghost small" id="recCopiarMsg">Copiar mensagem</button>
+          <a class="btn ghost small" id="recAbrir" target="_blank" rel="noopener">Abrir formulário</a>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Candidaturas</h2></div>
+      <div class="panel-body">
+        <div class="toolbar">
+          <select id="recFiltro">
+            <option value="abertas">Por decidir</option>
+            <option value="nova">Novas</option>
+            <option value="em_analise">Em análise</option>
+            <option value="entrevista">Entrevista</option>
+            <option value="aprovada">Aprovadas</option>
+            <option value="rejeitada">Rejeitadas</option>
+            <option value="todas">Todas</option>
+          </select>
+          <select id="recFuncao"><option value="">Todas as funções</option><option>Coordenador</option><option>Médico</option><option>Enfermeiro</option><option>Técnico</option></select>
+          <input type="text" id="recPesquisa" placeholder="Pesquisar nome, localidade ou email…">
+        </div>
+        <div id="recList" class="ev-list"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ ALERTAS ============ -->
   <section class="view" id="view-alertas">
     <div class="panel">
@@ -1205,6 +1241,7 @@
   <div id="providerLoggedOutScreen" class="empty-state" style="max-width:420px;margin:60px auto;padding:44px 28px;">
     <p style="font-size:16px;margin-bottom:6px;">Precisas de iniciar sessão para acederes ao portal.</p>
     <p style="font-size:13.5px;">Escreve o teu email e password no topo da página. Se é a primeira vez, escolhe uma password e clica em "Criar conta". Da próxima vez, usa "Entrar" com essa mesma password.</p>
+    <p style="font-size:13.5px;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);">Ainda não colaboras com a AFSS? <a href="https://afss-portal-prestador.vercel.app/candidatura/" style="color:var(--amber);font-weight:600;">Preenche a ficha de candidatura</a></p>
   </div>
 
   <main id="providerMainContent" style="display:none;">
@@ -1438,6 +1475,23 @@
     <div id="docsLista"></div>
     <div class="modal-actions" style="margin-top:14px;">
       <button class="btn ghost" id="docsFechar">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="recAprovarBackdrop">
+  <div class="modal" style="max-width:480px;">
+    <h3>Aprovar candidatura</h3>
+    <p id="recAprovarSub" style="margin:0 0 10px;"></p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div class="field"><label for="recAprovarFuncao">Função</label><select id="recAprovarFuncao"><option>Coordenador</option><option>Médico</option><option>Enfermeiro</option><option>Técnico</option></select></div>
+      <div class="field"><label for="recAprovarTaxa">Tarifa sugerida (€/hora)</label><input type="number" id="recAprovarTaxa" min="0" step="0.5" placeholder="Opcional"></div>
+    </div>
+    <p id="recAprovarAviso" style="font-size:13px;color:var(--amber);margin:10px 0 0;display:none;"></p>
+    <p style="font-size:13px;color:var(--ink-soft);margin:10px 0 0;">A pessoa passa para a lista de Prestadores, com os documentos da ficha já guardados, e recebe um email a explicar como entrar no Portal do Colaborador com este email.</p>
+    <div class="modal-actions" style="margin-top:14px;">
+      <button class="btn ghost" id="recAprovarCancel">Cancelar</button>
+      <button class="btn amber" id="recAprovarOk">Aprovar e enviar acesso</button>
     </div>
   </div>
 </div>
@@ -1699,6 +1753,7 @@
     await loadReceipts();
     await loadDocumentos();
     await loadServiceRequests();
+    await loadCandidaturas();
     renderAll();
   }
 
@@ -1777,6 +1832,7 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'provider_documents' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'service_requests' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pending_signups' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'candidaturas' }, scheduleRefresh)
       .subscribe();
   }
 
@@ -2253,6 +2309,221 @@
   }
   $('pedFiltro').addEventListener('change', renderPedidos);
   $('pedPesquisa').addEventListener('input', renderPedidos);
+
+  // ---------------- Recrutamento (fichas de candidatura) ----------------
+  var candidaturas = [];
+  const FICHA_CANDIDATURA_URL = 'https://afss-portal-prestador.vercel.app/candidatura/';
+  const CAND_ESTADOS = [
+    { key:'nova', label:'Nova', cls:'st-warn' },
+    { key:'em_analise', label:'Em análise', cls:'st-wait' },
+    { key:'entrevista', label:'Entrevista', cls:'st-bill' },
+    { key:'aprovada', label:'Aprovada', cls:'st-ok' },
+    { key:'rejeitada', label:'Rejeitada', cls:'st-cancel' }
+  ];
+  const CAND_ANEXOS = { cc:'Documento de identificação', registo_criminal:'Registo criminal', cv:'Currículo (CV)', foto:'Fotografia',
+    cartao_profissional:'Cartão profissional', certificado:'Certificado', iban:'Comprovativo de IBAN', seguro:'Seguro de acidentes de trabalho' };
+  const recOpen = new Set();
+  let recAprovarId = null;
+  async function loadCandidaturas(){
+    if(!sb) return;
+    try{
+      const { data, error } = await sb.from('candidaturas').select('*').order('created_at', { ascending:false });
+      if(error){ console.error('Candidaturas', error); return; }
+      candidaturas = data || [];
+    }catch(err){ console.error('Erro ao carregar candidaturas', err); }
+  }
+  $('recLink').value = FICHA_CANDIDATURA_URL;
+  $('recAbrir').href = FICHA_CANDIDATURA_URL;
+  $('recCopiar').addEventListener('click', ()=> copiarTexto(FICHA_CANDIDATURA_URL, 'Link copiado'));
+  $('recCopiarMsg').addEventListener('click', ()=> copiarTexto(`Olá! Para colaborar com a AFSS em eventos (assistência médica e emergência), preenche a ficha de candidatura e anexa os teus documentos neste link: ${FICHA_CANDIDATURA_URL}`, 'Mensagem copiada — cola no email ou WhatsApp'));
+
+  const dataPT = d => d ? new Date(String(d).length === 10 ? d + 'T00:00:00' : d).toLocaleDateString('pt-PT') : '—';
+  function candDocsHtml(c){
+    const anexos = Array.isArray(c.anexos) ? c.anexos : [];
+    const temCC = anexos.some(a=> a.tipo === 'cc'), temRC = anexos.some(a=> a.tipo === 'registo_criminal');
+    const falta = [!temCC ? 'Documento de identificação' : '', !temRC ? 'Registo criminal' : ''].filter(Boolean);
+    return `<div class="ev-section"><div class="ev-k">Documentos anexados (${anexos.length})</div>
+      ${falta.length ? `<div style="color:var(--danger);font-size:13px;margin:4px 0;">Em falta: ${falta.join(' e ')}</div>` : ''}
+      ${anexos.length ? `<div class="row-actions" style="margin-top:6px;flex-wrap:wrap;">${anexos.map(a=>
+        `<button type="button" class="btn ghost small" data-recdoc="${escapeHtml(a.path)}" title="${escapeHtml(a.nome || '')}">${escapeHtml(CAND_ANEXOS[a.tipo] || a.tipo)}</button>`).join('')}</div>`
+        : '<div class="ev-v" style="color:var(--ink-soft);">Nenhum documento.</div>'}</div>`;
+  }
+  function candCampo(k, v){ return `<div><div class="ev-k">${k}</div><div class="ev-v">${v || '<span style="color:var(--ink-soft);">—</span>'}</div></div>`; }
+  function candCardHtml(c){
+    const st = CAND_ESTADOS.find(x=>x.key===c.estado) || CAND_ESTADOS[0];
+    const rec = new Date(c.created_at);
+    const anexos = Array.isArray(c.anexos) ? c.anexos : [];
+    const idade = utenteIdade(c.data_nascimento);
+    const docExpirado = c.doc_validade && c.doc_validade < new Date().toISOString().slice(0,10);
+    const prov = c.provider_id ? providers.find(p=>p.id===c.provider_id) : null;
+    const existe = providers.find(p=> (p.email||'').toLowerCase() === (c.email||'').toLowerCase());
+    const lista = v => Array.isArray(v) && v.length ? v.map(escapeHtml).join(', ') : '';
+    return `<div class="ev-card ${c.estado==='nova' ? 'gap' : (c.estado==='aprovada' ? 'full' : '')} ${c.estado==='rejeitada' ? 'cancel' : ''} ${recOpen.has(c.id) ? 'open' : ''}" data-id="${c.id}">
+      <div class="ev-head" data-rid="${c.id}">
+        <div class="ev-date"><span class="d">${rec.getDate()}</span><span class="m">${escapeHtml(rec.toLocaleDateString('pt-PT', { month:'short' }).replace('.', ''))}</span></div>
+        <div class="ev-main">
+          <div class="ev-title">${escapeHtml(c.nome)}<span class="ev-type">${escapeHtml(c.funcao || '')}</span></div>
+          <div class="ev-sub">${[c.localidade + (c.concelho && c.concelho !== c.localidade ? ' (' + c.concelho + ')' : ''), c.telefone, `recebida ${rec.toLocaleDateString('pt-PT')}`].filter(Boolean).map(escapeHtml).join(' · ')}</div>
+        </div>
+        <div class="ev-side">
+          <span class="tag ${anexos.some(a=>a.tipo==='cc') && anexos.some(a=>a.tipo==='registo_criminal') ? 'ok' : 'low'}">${anexos.length} doc.</span>
+          <select class="ev-status ${st.cls}" data-recestado="${c.id}" ${c.estado==='aprovada' ? 'disabled title="Candidatura já aprovada"' : ''}>${CAND_ESTADOS.filter(x=> x.key !== 'aprovada' || c.estado === 'aprovada').map(x=>`<option value="${x.key}" ${x.key===c.estado?'selected':''}>${x.label}</option>`).join('')}</select>
+          <span class="ev-caret">▶</span>
+        </div>
+      </div>
+      <div class="ev-body">
+        <div class="ev-grid">
+          ${candCampo('Email', `<a href="mailto:${escapeHtml(c.email)}" style="color:var(--amber);">${escapeHtml(c.email)}</a>`)}
+          ${candCampo('Telemóvel', c.telefone ? `<a href="tel:${escapeHtml(c.telefone)}" style="color:var(--amber);">${escapeHtml(c.telefone)}</a>` : '')}
+          ${candCampo('Função', escapeHtml(c.funcao))}
+          ${candCampo('Cédula profissional', escapeHtml(c.cedula_profissional))}
+          ${candCampo('Data de nascimento', c.data_nascimento ? `${dataPT(c.data_nascimento)}${idade ? ` <span style="color:var(--ink-soft);">(${idade})</span>` : ''}` : '')}
+          ${candCampo('CC / Passaporte', c.doc_identificacao ? `${escapeHtml(c.doc_identificacao)}<br><span style="font-size:12.5px;color:${docExpirado ? 'var(--danger)' : 'var(--ink-soft)'};">válido até ${dataPT(c.doc_validade)}${docExpirado ? ' — fora da validade' : ''}</span>` : '')}
+          ${candCampo('NIF', escapeHtml(c.nif))}
+          ${candCampo('Segurança Social', escapeHtml(c.niss))}
+          ${candCampo('N.º de utente', escapeHtml(c.num_utente))}
+          ${candCampo('Nacionalidade', escapeHtml([c.nacionalidade, c.naturalidade ? 'natural de ' + c.naturalidade : ''].filter(Boolean).join(' · ')))}
+          ${candCampo('Morada', escapeHtml([c.morada, [c.codigo_postal, c.localidade].filter(Boolean).join(' ')].filter(Boolean).join(', ')))}
+          ${candCampo('Concelho', escapeHtml(c.concelho))}
+          ${candCampo('Habilitações', escapeHtml(c.habilitacoes))}
+          ${candCampo('Profissão', escapeHtml(c.profissao))}
+          ${candCampo('Banco / IBAN', escapeHtml([c.banco, c.iban].filter(Boolean).join(' · ')))}
+          ${candCampo('Zonas', escapeHtml(c.zonas))}
+          ${candCampo('Disponibilidade', lista(c.disponibilidade))}
+          ${candCampo('Formação e certificações', [lista(c.certificacoes), escapeHtml(c.certificacao_outra || '')].filter(Boolean).join(', '))}
+          ${c.estado === 'aprovada' ? candCampo('Aprovada', `${c.aprovada_em ? new Date(c.aprovada_em).toLocaleString('pt-PT') : ''}${c.aprovada_por ? ' por ' + escapeHtml(c.aprovada_por) : ''}`) : ''}
+        </div>
+        <div class="ev-section"><div class="ev-k">Experiência</div><div class="ev-v" style="white-space:pre-line;">${c.experiencia ? escapeHtml(c.experiencia) : '<span style="color:var(--ink-soft);">—</span>'}</div></div>
+        ${candDocsHtml(c)}
+        <div class="ev-section"><div class="ev-k">Notas internas (só a gestão vê)</div>
+          <textarea data-recnotas="${c.id}" class="pw-input" style="min-height:60px;margin-top:4px;" placeholder="Ex.: entrevista marcada para dia 10, referências…">${escapeHtml(c.notas || '')}</textarea>
+        </div>
+        <div class="row-actions" style="margin-top:14px;">
+          ${c.estado === 'aprovada'
+            ? (prov ? `<button class="btn ghost small" data-recprov="${c.id}">Ver na lista de prestadores</button>` : '')
+            : `<button class="btn amber small" data-recaprovar="${c.id}">${existe ? 'Aprovar (já é prestador)' : 'Aprovar e dar acesso ao portal'}</button>`}
+          <button class="btn ghost small" data-recimprimir="${c.id}">Imprimir ficha / PDF</button>
+          <a class="btn ghost small" href="mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent('AFSS — a sua candidatura')}">Responder por email</a>
+        </div>
+      </div>
+    </div>`;
+  }
+  function renderRecrutamento(){
+    const badge = $('navBadgeRecrutamento');
+    const novas = isAdminUnlocked() ? candidaturas.filter(c=>c.estado==='nova').length : 0;
+    if(badge){ badge.textContent = novas; badge.style.display = novas ? 'inline-block' : 'none'; }
+    const box = $('recList');
+    if(!box) return;
+    const filtro = $('recFiltro').value, funcao = $('recFuncao').value;
+    const q = $('recPesquisa').value.trim().toLowerCase();
+    const lista = candidaturas.filter(c=>{
+      if(filtro === 'abertas' && !['nova','em_analise','entrevista'].includes(c.estado)) return false;
+      if(!['abertas','todas'].includes(filtro) && c.estado !== filtro) return false;
+      if(funcao && c.funcao !== funcao) return false;
+      if(q && !`${c.nome} ${c.localidade} ${c.concelho} ${c.email} ${c.telefone}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if(!lista.length){
+      box.innerHTML = `<div class="empty-state"><p>${candidaturas.length ? 'Não há candidaturas neste filtro.' : 'Ainda não chegou nenhuma ficha de candidatura. Partilha o link acima.'}</p></div>`;
+      return;
+    }
+    box.innerHTML = lista.map(candCardHtml).join('');
+    box.querySelectorAll('[data-rid]').forEach(h=> h.addEventListener('click', (e)=>{
+      if(e.target.closest('select,button,a,input,textarea')) return;
+      const id = h.dataset.rid;
+      if(recOpen.has(id)) recOpen.delete(id); else recOpen.add(id);
+      h.parentElement.classList.toggle('open');
+    }));
+    box.querySelectorAll('[data-recestado]').forEach(sel=> sel.addEventListener('change', ()=>
+      atualizarCandidatura(sel.dataset.recestado, { estado: sel.value }, 'Estado da candidatura atualizado')));
+    box.querySelectorAll('[data-recnotas]').forEach(t=> t.addEventListener('change', ()=>
+      atualizarCandidatura(t.dataset.recnotas, { notas: t.value.trim() }, 'Notas guardadas')));
+    box.querySelectorAll('[data-recdoc]').forEach(b=> b.addEventListener('click', ()=> verDocumento(b.dataset.recdoc, 'candidaturas')));
+    box.querySelectorAll('[data-recaprovar]').forEach(b=> b.addEventListener('click', ()=> abrirAprovarCandidatura(b.dataset.recaprovar)));
+    box.querySelectorAll('[data-recimprimir]').forEach(b=> b.addEventListener('click', ()=> imprimirCandidatura(b.dataset.recimprimir)));
+    box.querySelectorAll('[data-recprov]').forEach(b=> b.addEventListener('click', ()=>{
+      const c = candidaturas.find(x=>x.id===b.dataset.recprov);
+      const p = c && providers.find(x=>x.id===c.provider_id);
+      if(!p) return;
+      switchView('prestadores'); $('searchPrestadores').value = p.name; renderPrestadores();
+    }));
+  }
+  async function atualizarCandidatura(id, campos, msg){
+    if(!sb){ showToast('Sem ligação. Tenta outra vez.'); return; }
+    const { error } = await sb.from('candidaturas').update(campos).eq('id', id);
+    if(error){ console.error(error); showToast('Não foi possível guardar.'); return; }
+    await loadCandidaturas(); renderRecrutamento(); showToast(msg);
+  }
+  function abrirAprovarCandidatura(id){
+    const c = candidaturas.find(x=>x.id===id);
+    if(!c) return;
+    recAprovarId = id;
+    const anexos = Array.isArray(c.anexos) ? c.anexos : [];
+    const existe = providers.find(p=> (p.email||'').toLowerCase() === (c.email||'').toLowerCase());
+    $('recAprovarSub').innerHTML = `<strong>${escapeHtml(c.nome)}</strong> · ${escapeHtml(c.email)}`;
+    $('recAprovarFuncao').value = c.funcao || 'Técnico';
+    $('recAprovarTaxa').value = existe && existe.suggestedRate != null ? existe.suggestedRate : '';
+    const avisos = [];
+    if(existe) avisos.push(`Já existe um prestador com este email (${escapeHtml(existe.name)}). A ficha dele é atualizada com a função e a tarifa, e os documentos juntam-se aos que já tem.`);
+    if(!anexos.some(a=>a.tipo==='cc') || !anexos.some(a=>a.tipo==='registo_criminal')) avisos.push('Atenção: faltam documentos obrigatórios nesta ficha.');
+    $('recAprovarAviso').innerHTML = avisos.join('<br>');
+    $('recAprovarAviso').style.display = avisos.length ? 'block' : 'none';
+    $('recAprovarBackdrop').classList.add('show');
+  }
+  $('recAprovarCancel').addEventListener('click', ()=>{ recAprovarId = null; $('recAprovarBackdrop').classList.remove('show'); });
+  $('recAprovarOk').addEventListener('click', async ()=>{
+    if(!recAprovarId || !sb) return;
+    const taxaTxt = String($('recAprovarTaxa').value).replace(',', '.').trim();
+    const taxa = taxaTxt === '' ? null : parseFloat(taxaTxt);
+    if(taxaTxt !== '' && !(taxa >= 0)){ showToast('Indica uma tarifa válida (ou deixa em branco)'); return; }
+    const btn = $('recAprovarOk'); btn.disabled = true;
+    try{
+      const { error } = await sb.rpc('aprovar_candidatura', { p_id: recAprovarId, p_funcao: $('recAprovarFuncao').value, p_rate: taxa });
+      if(error) throw error;
+      $('recAprovarBackdrop').classList.remove('show');
+      recAprovarId = null;
+      await loadAll();
+      showToast('Candidatura aprovada — enviámos o email com o acesso ao portal');
+    }catch(err){
+      console.error(err);
+      showToast((err && err.message) ? err.message : 'Não foi possível aprovar. Tenta outra vez.');
+    }finally{ btn.disabled = false; }
+  });
+  $('recFiltro').addEventListener('change', renderRecrutamento);
+  $('recFuncao').addEventListener('change', renderRecrutamento);
+  $('recPesquisa').addEventListener('input', renderRecrutamento);
+
+  // Ficha para imprimir ou guardar em PDF
+  function imprimirCandidatura(id){
+    const c = candidaturas.find(x=>x.id===id);
+    if(!c) return;
+    const e = v => escapeHtml(v == null ? '' : String(v));
+    const lista = v => Array.isArray(v) ? v.join(', ') : '';
+    const linha = (k, v) => `<tr><th>${k}</th><td>${e(v) || '—'}</td></tr>`;
+    const anexos = Array.isArray(c.anexos) ? c.anexos : [];
+    const w = window.open('', '_blank');
+    if(!w){ showToast('O navegador bloqueou a janela. Permite pop-ups para esta página.'); return; }
+    w.document.write(`<!DOCTYPE html><html lang="pt-PT"><head><meta charset="utf-8"><title>Ficha de candidatura — ${e(c.nome)}</title>
+      <style>body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:28px;font-size:12.5px;}h1{font-size:19px;margin:0;}h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;background:#eee;padding:5px 8px;margin:18px 0 0;}
+      .top{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #111;padding-bottom:8px;}.top small{color:#555;}
+      table{width:100%;border-collapse:collapse;}th,td{border:1px solid #bbb;padding:5px 8px;text-align:left;vertical-align:top;white-space:pre-line;}th{width:34%;background:#fafafa;font-weight:600;}
+      .foot{margin-top:24px;font-size:11px;color:#555;border-top:1px solid #bbb;padding-top:6px;}@media print{body{margin:14mm;}}</style></head><body>
+      <div class="top"><div><h1>Ficha individual do colaborador</h1><small>AFSS — Formação, Saúde e Segurança, Lda. · NIF 519 203 500</small></div><small>Recebida em ${new Date(c.created_at).toLocaleString('pt-PT')}</small></div>
+      <h2>Dados de identificação</h2><table>
+        ${linha('Nome completo', c.nome)}${linha('N.º CC / Passaporte', c.doc_identificacao)}${linha('Validade', dataPT(c.doc_validade))}${linha('Data de nascimento', dataPT(c.data_nascimento))}
+        ${linha('Nacionalidade', c.nacionalidade)}${linha('Naturalidade', c.naturalidade)}${linha('NIF', c.nif)}${linha('N.º Segurança Social', c.niss)}${linha('N.º de utente de saúde', c.num_utente)}
+        ${linha('Morada', c.morada)}${linha('Código postal / Localidade', [c.codigo_postal, c.localidade].filter(Boolean).join(' '))}${linha('Concelho', c.concelho)}
+        ${linha('Habilitações literárias', c.habilitacoes)}${linha('Profissão', c.profissao)}${linha('Email', c.email)}${linha('Telemóvel', c.telefone)}</table>
+      <h2>Função e experiência</h2><table>
+        ${linha('Função', c.funcao)}${linha('N.º de cédula profissional', c.cedula_profissional)}${linha('Formação e certificações', [lista(c.certificacoes), c.certificacao_outra].filter(Boolean).join(', '))}
+        ${linha('Disponibilidade', lista(c.disponibilidade))}${linha('Zonas onde pode trabalhar', c.zonas)}${linha('Experiência', c.experiencia)}</table>
+      <h2>Dados para pagamento</h2><table>${linha('Banco', c.banco)}${linha('IBAN', c.iban)}</table>
+      <h2>Documentos anexados</h2><table>${anexos.length ? anexos.map(a=> linha(CAND_ANEXOS[a.tipo] || a.tipo, a.nome)).join('') : linha('—', 'Nenhum')}</table>
+      <h2>Proteção de dados</h2><table>${linha('Consentimento RGPD', c.consentimento_em ? 'Dado em ' + new Date(c.consentimento_em).toLocaleString('pt-PT') : '—')}</table>
+      <div class="foot">AFSS | Ficha individual do colaborador · Estado: ${e((CAND_ESTADOS.find(x=>x.key===c.estado) || {}).label || c.estado)}</div>
+      <script>window.onload=function(){setTimeout(function(){window.print();},200);};<\/script></body></html>`);
+    w.document.close();
+  }
 
   async function handleCriarEvento(){
     const name = $('evNome').value.trim();
@@ -4644,6 +4915,7 @@
     renderKpis();
     renderEventos();
     renderPedidos();
+    renderRecrutamento();
     renderPessoal();
     renderAssistencias();
     renderPrestadores();
@@ -4752,7 +5024,7 @@
       closeAdminPassModal();
       setMode('admin');
       showToast('Sessão de gestor iniciada');
-      Promise.all([loadEventNotes(), loadReceipts(), loadServiceRequests(), loadDocumentos()]).then(()=> renderAll());
+      Promise.all([loadEventNotes(), loadReceipts(), loadServiceRequests(), loadDocumentos(), loadCandidaturas()]).then(()=> renderAll());
     }catch(err){
       console.error(err);
       showAdminError('Não foi possível entrar. Tenta outra vez.');
@@ -4840,6 +5112,7 @@
     if(session && !p){
       $('providerGreeting').textContent = `Sessão iniciada como ${email}, mas não encontrei nenhum prestador com este email. Pede à gestão para o adicionar.`;
       $('providerLoggedOutScreen').innerHTML = `<p style="font-size:16px;margin-bottom:6px;">Pedido enviado à gestão.</p><p style="font-size:13.5px;">Criámos a tua conta com o email <strong>${escapeHtml(email)}</strong>, mas ainda falta a gestão aprovar o teu acesso. Assim que aprovarem, entra normalmente com este email e password.</p>`
+        + `<p style="font-size:13.5px;margin-top:10px;">Ainda não enviaste a ficha de candidatura? <a href="https://afss-portal-prestador.vercel.app/candidatura/" style="color:var(--amber);font-weight:600;">Preenche-a aqui</a>, com os teus dados e documentos.</p>`
         + `<div id="docsPendenteBox" data-email="${escapeHtml(email)}" style="text-align:left;margin-top:22px;padding-top:16px;border-top:1px solid var(--line);"></div>`;
       renderDocsPendente();
       if(currentMode === 'provider' && email !== currentManagerEmail) registerPendingSignup(email);
@@ -5144,7 +5417,7 @@
   ];
   var documentos = [];   // o mais recente de cada tipo é o que conta (as versões anteriores ficam guardadas)
   const fromDbDocumento = r => ({ id: r.id, email: (r.email||'').toLowerCase(), docType: r.doc_type, filePath: r.file_path, fileName: r.file_name,
-    mime: r.mime, uploadedAt: r.uploaded_at, uploadedBy: r.uploaded_by });
+    mime: r.mime, uploadedAt: r.uploaded_at, uploadedBy: r.uploaded_by, bucket: r.bucket || 'documentos' });
   async function loadDocumentos(){
     if(!sb) return;
     try{
@@ -5168,7 +5441,7 @@
       return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;">
         <div><strong>${t.nome}</strong>${t.obrigatorio ? ' <span class="tag low" style="font-size:11px;padding:2px 7px;vertical-align:middle;">Obrigatório</span>' : ''}<div style="font-size:12px;margin-top:2px;color:${d ? 'var(--success)' : (t.obrigatorio ? 'var(--danger)' : 'var(--ink-soft)')};">${d ? `✓ Carregado em ${new Date(d.uploadedAt).toLocaleDateString('pt-PT')}` : 'Em falta'}</div></div>
         <div class="row-actions" style="margin:0;">
-          ${d ? `<button type="button" class="btn ghost small" data-action="ver-doc" data-path="${escapeHtml(d.filePath)}">Ver</button>` : ''}
+          ${d ? `<button type="button" class="btn ghost small" data-action="ver-doc" data-path="${escapeHtml(d.filePath)}" data-bucket="${escapeHtml(d.bucket || 'documentos')}">Ver</button>` : ''}
           <button type="button" class="btn ${d ? 'ghost' : 'amber'} small" data-action="up-doc" data-email="${escapeHtml(email)}" data-tipo="${t.id}">${d ? 'Substituir' : 'Carregar'}</button>
         </div>
       </div>`;
@@ -5234,10 +5507,10 @@
     };
     input.click();
   }
-  async function verDocumento(caminho){
+  async function verDocumento(caminho, bucket){
     if(!sb || !caminho) return;
     const w = window.open('', '_blank');
-    const { data, error } = await sb.storage.from('documentos').createSignedUrl(caminho, 600);
+    const { data, error } = await sb.storage.from(bucket === 'candidaturas' ? 'candidaturas' : 'documentos').createSignedUrl(caminho, 600);
     if(error || !data || !data.signedUrl){ if(w) w.close(); showToast('Não foi possível abrir o documento.'); return; }
     if(w) w.location.href = data.signedUrl; else window.location.href = data.signedUrl;
   }
@@ -5245,7 +5518,7 @@
     const up = e.target.closest('[data-action="up-doc"]');
     if(up){ e.preventDefault(); uploadDocumento(up.dataset.email, up.dataset.tipo); return; }
     const ver = e.target.closest('[data-action="ver-doc"]');
-    if(ver){ e.preventDefault(); verDocumento(ver.dataset.path); }
+    if(ver){ e.preventDefault(); verDocumento(ver.dataset.path, ver.dataset.bucket); }
   });
 
   var receipts = [];
